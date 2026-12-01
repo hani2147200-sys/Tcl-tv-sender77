@@ -236,3 +236,6 @@ class ScreenCastService : Service() {
 
     override fun onDestroy() {
         stopStreaming()
+        super.onDestroy()
+    }
+}
