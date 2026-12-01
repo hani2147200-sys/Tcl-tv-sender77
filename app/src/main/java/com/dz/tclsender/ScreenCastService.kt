@@ -132,15 +132,7 @@ class ScreenCastService : Service() {
                 val projection = mgr.getMediaProjection(resultCode, data)
                 mediaProjection = projection
 
-                projection.registerCallback(object : MediaProjection.Callback() {
-                    override fun onStop() {
-                        if (isRunning.get()) {
-                            report("أوقف النظام التقاط الشاشة")
-                            stopStreaming()
-                            stopSelf()
-                        }
-                    }
-                }, Handler(Looper.getMainLooper()))
+                
 
                 val width = 960
                 val height = 540
