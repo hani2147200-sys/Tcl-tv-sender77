@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.media.projection.MediaProjectionManager
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -41,6 +42,19 @@ class MainActivity : AppCompatActivity() {
         if (gatewayIp.isNotEmpty()) {
             etIp.setText(gatewayIp)
         }
+
+        // وضع التركيز مباشرة على زر بدء البث وإبراز الزر المختار بالريموت
+        btnStart.setOnFocusChangeListener { _, hasFocus ->
+            btnStart.alpha = if (hasFocus) 1.0f else 0.65f
+            btnStart.scaleX = if (hasFocus) 1.08f else 1.0f
+            btnStart.scaleY = if (hasFocus) 1.08f else 1.0f
+        }
+        btnStop.setOnFocusChangeListener { _, hasFocus ->
+            btnStop.alpha = if (hasFocus) 1.0f else 0.65f
+            btnStop.scaleX = if (hasFocus) 1.08f else 1.0f
+            btnStop.scaleY = if (hasFocus) 1.08f else 1.0f
+        }
+        btnStart.post { btnStart.requestFocus() }
 
         requestPermissionsIfNeeded()
 
