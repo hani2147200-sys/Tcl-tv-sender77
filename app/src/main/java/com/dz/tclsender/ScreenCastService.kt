@@ -1,6 +1,5 @@
 package com.dz.tclsender
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.NotificationChannel
@@ -8,39 +7,21 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.*
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
-import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
-import android.util.Log
 import androidx.core.app.NotificationCompat
-import androidx.core.content.ContextCompat
 import java.io.BufferedReader
 import java.io.DataOutputStream
 import java.io.InputStreamReader
-import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
 
 class ScreenCastService : Service() {
-
-    companion object {
-        private const val TAG = "TCLCast"
-        @Volatile var lastStatus: String = ""
-        @Volatile var statusListener: ((String) -> Unit)? = null
-
-        fun report(msg: String) {
-            lastStatus = msg
-            Log.i(TAG, msg)
-            statusListener?.invoke(msg)
-        }
-    }
 
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -50,9 +31,6 @@ class ScreenCastService : Service() {
     private var audioSocket: Socket? = null
     private var controlSocket: Socket? = null
     private val isRunning = AtomicBoolean(false)
-    private var previousVolume = -1
-    private var tvMuted = false
-    @Volatile private var lastAudioError: String = ""
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -93,46 +71,20 @@ class ScreenCastService : Service() {
         startForeground(1, notification)
     }
 
-    private fun muteTvSpeakerSafely() {
-        if (tvMuted) return
-        try {
-            val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            previousVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
-            tvMuted = true
-        } catch (_: Exception) {}
-    }
-
-    private fun restoreTvSpeaker() {
-        try {
-            if (tvMuted && previousVolume >= 0) {
-                val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, previousVolume, 0)
-                previousVolume = -1
-                tvMuted = false
-            }
-        } catch (_: Exception) {}
-    }
-
     @SuppressLint("MissingPermission")
     private fun startStreaming(resultCode: Int, data: Intent, targetIp: String) {
         if (isRunning.getAndSet(true)) return
 
         Thread {
             try {
-                report("جاري الاتصال بالهاتف $targetIp ...")
-                val vs = Socket()
-                vs.connect(InetSocketAddress(targetIp, 8888), 5000)
-                vs.tcpNoDelay = true
-                vs.sendBufferSize = 65536
-                videoSocket = vs
-                val videoOut = DataOutputStream(vs.getOutputStream())
+                videoSocket = Socket(targetIp, 8888).apply {
+                    tcpNoDelay = true
+                    sendBufferSize = 65536
+                }
+                val videoOut = DataOutputStream(videoSocket!!.getOutputStream())
 
                 val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                val projection = mgr.getMediaProjection(resultCode, data)
-                mediaProjection = projection
-
-                
+                mediaProjection = mgr.getMediaProjection(resultCode, data)
 
                 val width = 960
                 val height = 540
@@ -141,30 +93,28 @@ class ScreenCastService : Service() {
                     setInteger(MediaFormat.KEY_BIT_RATE, 1_500_000)
                     setInteger(MediaFormat.KEY_FRAME_RATE, 25)
                     setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-                    setInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES, 1)
                 }
 
-                val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-                encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                videoEncoder = encoder
-                val surface = encoder.createInputSurface()
-                encoder.start()
+                videoEncoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
+                    configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                }
+                val surface = videoEncoder!!.createInputSurface()
+                videoEncoder!!.start()
 
-                virtualDisplay = projection.createVirtualDisplay(
+                virtualDisplay = mediaProjection!!.createVirtualDisplay(
                     "TCLCast", width, height, 140,
                     DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                     surface, null, null
                 )
 
-                report("الفيديو يُرسل... جاري تجهيز الصوت")
-                startAudioCaptureThread(targetIp, projection)
+                startAudioCaptureThread(targetIp)
                 startControlReceiverThread(targetIp)
 
                 val bufferInfo = MediaCodec.BufferInfo()
                 while (isRunning.get()) {
-                    val outIndex = encoder.dequeueOutputBuffer(bufferInfo, 20_000)
+                    val outIndex = videoEncoder!!.dequeueOutputBuffer(bufferInfo, 20_000)
                     if (outIndex >= 0) {
-                        val encodedData = encoder.getOutputBuffer(outIndex)
+                        val encodedData = videoEncoder!!.getOutputBuffer(outIndex)
                         if (encodedData != null && bufferInfo.size > 0) {
                             val bytes = ByteArray(bufferInfo.size)
                             encodedData.position(bufferInfo.offset)
@@ -174,159 +124,152 @@ class ScreenCastService : Service() {
                             videoOut.write(bytes)
                             videoOut.flush()
                         }
-                        encoder.releaseOutputBuffer(outIndex, false)
+                        videoEncoder!!.releaseOutputBuffer(outIndex, false)
                     }
                 }
-            } catch (e: Exception) {
-                if (isRunning.get()) {
-                    report("⚠️ توقف البث: ${e.message ?: ""}".trim())
-                }
+            } catch (_: Exception) {
             } finally {
                 stopStreaming()
-                stopSelf()
             }
         }.start()
     }
-
-    private fun buildRecorder(config: AudioPlaybackCaptureConfiguration, channelMask: Int): AudioRecord? {
-        return try {
-            val sampleRate = 48000
-            val minBuf = AudioRecord.getMinBufferSize(sampleRate, channelMask, AudioFormat.ENCODING_PCM_16BIT)
-            if (minBuf <= 0) {
-                lastAudioError = "getMinBufferSize=$minBuf"
-                return null
-            }
-            @SuppressLint("MissingPermission")
-            val r = AudioRecord.Builder()
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(channelMask)
-                        .build()
-                )
-                .setBufferSizeInBytes(minBuf * 2)
-                .setAudioPlaybackCaptureConfig(config)
-                .build()
-            if (r.state == AudioRecord.STATE_INITIALIZED) {
-                r
-            } else {
-                r.release()
-                lastAudioError = "AudioRecord لم يُهيَّأ"
-                null
-            }
-        } catch (e: Exception) {
-            lastAudioError = "${e.javaClass.simpleName} ${e.message ?: ""}".trim()
-            null
-        }
-    }
-
-    private fun peakOf(buf: ByteArray, len: Int): Int {
-        var peak = 0
-        var i = 0
-        while (i + 1 < len) {
-            val s = ((buf[i + 1].toInt() shl 8) or (buf[i].toInt() and 0xFF)).toShort().toInt()
-            val a = if (s < 0) -s else s
-            if (a > peak) peak = a
-            i += 2
-        }
-        return peak
-    }
-
-    private fun startAudioCaptureThread(targetIp: String, projection: MediaProjection) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+    @SuppressLint("MissingPermission")
+    private fun startAudioCaptureThread(targetIp: String) {
         Thread {
+            var audioOut: DataOutputStream? = null
             try {
-                if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-                    != PackageManager.PERMISSION_GRANTED
-                ) {
-                    report("⚠️ صلاحية الميكروفون غير ممنوحة للتطبيق في التلفاز")
+                Thread.sleep(600)
+                audioSocket = Socket(targetIp, 8889).apply { tcpNoDelay = true }
+                audioOut = DataOutputStream(audioSocket!!.getOutputStream())
+
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || mediaProjection == null) {
+                    sendAudioDiagnostic(audioOut, "خطأ: الإصدار أقل من 10 أو البث غير جاهز")
                     return@Thread
                 }
 
-                val sock = Socket()
-                sock.connect(InetSocketAddress(targetIp, 8889), 5000)
-                sock.tcpNoDelay = true
-                audioSocket = sock
-                val audioOut = DataOutputStream(sock.getOutputStream())
-
-                val config = AudioPlaybackCaptureConfiguration.Builder(projection)
+                val config = AudioPlaybackCaptureConfiguration.Builder(mediaProjection!!)
                     .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
                     .addMatchingUsage(AudioAttributes.USAGE_GAME)
                     .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
-                    .addMatchingUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
                     .build()
 
-                var channelMask = AudioFormat.CHANNEL_IN_STEREO
-                var recorder = buildRecorder(config, channelMask)
-                if (recorder == null) {
-                    channelMask = AudioFormat.CHANNEL_IN_MONO
-                    recorder = buildRecorder(config, channelMask)
+                val rates = intArrayOf(48000, 44100)
+                val masks = intArrayOf(AudioFormat.CHANNEL_IN_STEREO, AudioFormat.CHANNEL_IN_MONO)
+
+                var recorder: AudioRecord? = null
+                var chosenRate = 48000
+                var isMono = false
+                var minBuf = 0
+                var lastErr = "لم يتم تهيئة AudioRecord (غير مدعوم في نواة التلفاز)"
+
+                outer@ for (rate in rates) {
+                    for (mask in masks) {
+                        val bufSize = AudioRecord.getMinBufferSize(
+                            rate, mask, AudioFormat.ENCODING_PCM_16BIT
+                        )
+                        if (bufSize <= 0) continue
+                        try {
+                            val r = AudioRecord.Builder()
+                                .setAudioFormat(
+                                    AudioFormat.Builder()
+                                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                        .setSampleRate(rate)
+                                        .setChannelMask(mask)
+                                        .build()
+                                )
+                                .setBufferSizeInBytes(bufSize * 2)
+                                .setAudioPlaybackCaptureConfig(config)
+                                .build()
+                            if (r.state == AudioRecord.STATE_INITIALIZED) {
+                                recorder = r
+                                chosenRate = rate
+                                isMono = (mask == AudioFormat.CHANNEL_IN_MONO)
+                                minBuf = bufSize
+                                break@outer
+                            } else {
+                                lastErr = "فشل تهيئة الصوت (State=${r.state})"
+                                r.release()
+                            }
+                        } catch (e: Exception) {
+                            lastErr = "استثناء: ${e.message}"
+                        }
+                    }
                 }
+
                 if (recorder == null) {
-                    report("⚠️ تعذّر التقاط صوت التلفاز: $lastAudioError")
+                    sendAudioDiagnostic(audioOut, lastErr)
                     return@Thread
                 }
+
                 audioRecord = recorder
-                recorder.startRecording()
+                audioRecord?.startRecording()
 
-                val isMono = channelMask == AudioFormat.CHANNEL_IN_MONO
-                val pcmBuffer = ByteArray(2048)
-                val startTime = System.currentTimeMillis()
-                var audible = false
-                var warned = false
-
+                val pcmBuffer = ByteArray(minBuf)
                 while (isRunning.get()) {
-                    val read = recorder.read(pcmBuffer, 0, pcmBuffer.size)
-                    if (read < 0) break
-                    if (read == 0) continue
-
-                    if (isMono) {
-                        val out = ByteArray(read * 2)
-                        var i = 0
-                        var j = 0
-                        while (i + 1 < read) {
-                            out[j] = pcmBuffer[i]
-                            out[j + 1] = pcmBuffer[i + 1]
-                            out[j + 2] = pcmBuffer[i]
-                            out[j + 3] = pcmBuffer[i + 1]
-                            i += 2
-                            j += 4
+                    val read = audioRecord?.read(pcmBuffer, 0, pcmBuffer.size) ?: -1
+                    if (read > 0) {
+                        val outBytes = convertTo48kStereo(pcmBuffer, read, chosenRate, isMono)
+                        if (outBytes.isNotEmpty()) {
+                            audioOut.writeInt(outBytes.size)
+                            audioOut.write(outBytes, 0, outBytes.size)
+                            audioOut.flush()
                         }
-                        audioOut.writeInt(j)
-                        audioOut.write(out, 0, j)
-                    } else {
-                        audioOut.writeInt(read)
-                        audioOut.write(pcmBuffer, 0, read)
-                    }
-                    audioOut.flush()
-
-                    if (!audible) {
-                        if (peakOf(pcmBuffer, read) > 200) {
-                            audible = true
-                            report("🔊 الصوت يُلتقط ويُرسل للهاتف")
-                        } else if (!warned && System.currentTimeMillis() - startTime > 6000) {
-                            warned = true
-                            report("⚠️ الصوت الملتقط صامت (قد يمنع التطبيق الحالي التقاط الصوت)")
-                        }
+                    } else if (read < 0) {
+                        sendAudioDiagnostic(audioOut, "خطأ قراءة الصوت: $read")
+                        break
                     }
                 }
             } catch (e: Exception) {
-                if (isRunning.get()) {
-                    report("⚠️ خطأ في إرسال الصوت: ${e.message ?: ""}".trim())
-                }
+                try {
+                    if (audioOut != null) sendAudioDiagnostic(audioOut, "خطأ اتصال الصوت: ${e.message}")
+                } catch (_: Exception) {}
             }
         }.start()
+    }
+
+    private fun sendAudioDiagnostic(out: DataOutputStream, msg: String) {
+        try {
+            val bytes = msg.toByteArray(Charsets.UTF_8)
+            out.writeInt(-1)
+            out.writeInt(bytes.size)
+            out.write(bytes)
+            out.flush()
+        } catch (_: Exception) {}
+    }
+
+    private fun convertTo48kStereo(input: ByteArray, length: Int, srcRate: Int, isMono: Boolean): ByteArray {
+        val bytesPerSample = if (isMono) 2 else 4
+        val sampleCount = length / bytesPerSample
+        if (sampleCount <= 0) return ByteArray(0)
+        if (srcRate == 48000 && !isMono) {
+            return input.copyOf(length)
+        }
+        val ratio = 48000.0 / srcRate.toDouble()
+        val outSamples = (sampleCount * ratio).toInt()
+        val out = ByteArray(outSamples * 4)
+
+        for (i in 0 until outSamples) {
+            val srcIdx = (i / ratio).toInt().coerceIn(0, sampleCount - 1)
+            val byteOffset = srcIdx * bytesPerSample
+            val l1 = input[byteOffset]
+            val l2 = input[byteOffset + 1]
+            val r1 = if (isMono) l1 else input[byteOffset + 2]
+            val r2 = if (isMono) l2 else input[byteOffset + 3]
+
+            val outOffset = i * 4
+            out[outOffset] = l1
+            out[outOffset + 1] = l2
+            out[outOffset + 2] = r1
+            out[outOffset + 3] = r2
+        }
+        return out
     }
 
     private fun startControlReceiverThread(targetIp: String) {
         Thread {
             try {
-                val sock = Socket()
-                sock.connect(InetSocketAddress(targetIp, 8890), 5000)
-                sock.tcpNoDelay = true
-                controlSocket = sock
-                val reader = BufferedReader(InputStreamReader(sock.getInputStream()))
+                controlSocket = Socket(targetIp, 8890).apply { tcpNoDelay = true }
+                val reader = BufferedReader(InputStreamReader(controlSocket!!.getInputStream()))
                 while (isRunning.get()) {
                     val cmd = reader.readLine() ?: break
                     TvRemoteService.executeCommand(cmd.trim())
@@ -337,21 +280,11 @@ class ScreenCastService : Service() {
 
     private fun stopStreaming() {
         isRunning.set(false)
-        restoreTvSpeaker()
         try { audioRecord?.stop(); audioRecord?.release() } catch (_: Exception) {}
         try { virtualDisplay?.release() } catch (_: Exception) {}
         try { videoEncoder?.stop(); videoEncoder?.release() } catch (_: Exception) {}
         try { mediaProjection?.stop() } catch (_: Exception) {}
-        try { videoSocket?.close() } catch (_: Exception) {}
-        try { audioSocket?.close() } catch (_: Exception) {}
-        try { controlSocket?.close() } catch (_: Exception) {}
-        audioRecord = null
-        virtualDisplay = null
-        videoEncoder = null
-        mediaProjection = null
-        videoSocket = null
-        audioSocket = null
-        controlSocket = null
+        try { videoSocket?.close(); audioSocket?.close(); controlSocket?.close() } catch (_: Exception) {}
     }
 
     override fun onDestroy() {
