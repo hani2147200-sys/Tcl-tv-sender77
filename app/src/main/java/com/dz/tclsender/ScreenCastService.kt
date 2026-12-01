@@ -172,23 +172,44 @@ class ScreenCastService : Service() {
                     .addMatchingUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
                     .build()
 
-                val sampleRate = 44100
-                val audioFormat = AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(sampleRate)
-                    .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
-                    .build()
-
-                val minBuf = AudioRecord.getMinBufferSize(
+                               val sampleRate = 48000
+                var minBuf = AudioRecord.getMinBufferSize(
                     sampleRate, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT
                 )
+                var channelMask = AudioFormat.CHANNEL_IN_STEREO
 
-                audioRecord = AudioRecord.Builder()
-                    .setAudioFormat(audioFormat)
+                var recorder = AudioRecord.Builder()
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(channelMask)
+                            .build()
+                    )
                     .setBufferSizeInBytes(minBuf * 2)
                     .setAudioPlaybackCaptureConfig(config)
                     .build()
 
+                if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+                    recorder.release()
+                    channelMask = AudioFormat.CHANNEL_IN_MONO
+                    minBuf = AudioRecord.getMinBufferSize(
+                        sampleRate, channelMask, AudioFormat.ENCODING_PCM_16BIT
+                    )
+                    recorder = AudioRecord.Builder()
+                        .setAudioFormat(
+                            AudioFormat.Builder()
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setSampleRate(sampleRate)
+                                .setChannelMask(channelMask)
+                                .build()
+                        )
+                        .setBufferSizeInBytes(minBuf * 2)
+                        .setAudioPlaybackCaptureConfig(config)
+                        .build()
+                }
+
+                audioRecord = recorder
                 if (audioRecord?.state != AudioRecord.STATE_INITIALIZED) return@Thread
                 audioRecord?.startRecording()
 
@@ -210,6 +231,7 @@ class ScreenCastService : Service() {
             } catch (_: Exception) {}
         }.start()
     }
+ 
 
     private fun startControlReceiverThread(targetIp: String) {
         Thread {
