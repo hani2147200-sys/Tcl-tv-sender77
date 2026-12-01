@@ -13,8 +13,11 @@ import android.media.*
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.util.Log
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import java.io.BufferedReader
 import java.io.DataOutputStream
@@ -175,13 +178,28 @@ class ScreenCastService : Service() {
                     .build()
 
                 if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-                    Log.e("TCLCast", "AudioRecord NOT initialized (state=${recorder.state}) - تحقق من إذن الميكروفون RECORD_AUDIO")
+                    val msg = "AudioRecord NOT initialized (state=${recorder.state})"
+                    Log.e("TCLCast", "$msg - تحقق من إذن الميكروفون RECORD_AUDIO")
+                    showAudioError("خطأ الصوت: $msg")
                     recorder.release()
                     return@Thread
                 }
 
                 audioRecord = recorder
-                audioRecord?.startRecording()
+                try {
+                    audioRecord?.startRecording()
+                } catch (e: Exception) {
+                    val msg = "startRecording failed: ${e.javaClass.simpleName} ${e.message}"
+                    Log.e("TCLCast", msg, e)
+                    showAudioError("خطأ الصوت: $msg")
+                    return@Thread
+                }
+                if (audioRecord?.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                    val msg = "startRecording did not start (state=${audioRecord?.recordingState}) - النظام يمنع الالتقاط"
+                    Log.e("TCLCast", msg)
+                    showAudioError("خطأ الصوت: $msg")
+                    return@Thread
+                }
                 Log.i("TCLCast", "AudioRecord started - بدأ التقاط الصوت")
 
                 val pcmBuffer = ByteArray(minBuf)
@@ -214,9 +232,21 @@ class ScreenCastService : Service() {
                     }
                 }
             } catch (e: Exception) {
-                Log.e("TCLCast", "audio thread failed: ${e.javaClass.simpleName} ${e.message}", e)
+                val msg = "audio thread failed: ${e.javaClass.simpleName} ${e.message}"
+                Log.e("TCLCast", msg, e)
+                showAudioError("خطأ الصوت: $msg")
             }
         }.start()
+    }
+
+    // يعرض خطأ الصوت على شاشة التلفاز مباشرة (Toast) حتى يظهر
+    // سبب الفشل بدون الحاجة إلى logcat.
+    private fun showAudioError(msg: String) {
+        try {
+            Handler(Looper.getMainLooper()).post {
+                Toast.makeText(applicationContext, msg, Toast.LENGTH_LONG).show()
+            }
+        } catch (_: Exception) {}
     }
 
     private fun convert44kMonoTo48kStereo(input: ByteArray, length: Int): ByteArray {
