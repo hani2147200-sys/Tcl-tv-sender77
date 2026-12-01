@@ -248,3 +248,122 @@ class ScreenCastService : Service() {
                 if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                     != PackageManager.PERMISSION_GRANTED
                 ) {
+                    report("⚠️ صلاحية الميكروفون غير ممنوحة للتطبيق في التلفاز")
+                    return@Thread
+                }
+
+                val sock = Socket()
+                sock.connect(InetSocketAddress(targetIp, 8889), 5000)
+                sock.tcpNoDelay = true
+                audioSocket = sock
+                val audioOut = DataOutputStream(sock.getOutputStream())
+
+                val config = AudioPlaybackCaptureConfiguration.Builder(projection)
+                    .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                    .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                    .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                    .addMatchingUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                    .build()
+
+                var channelMask = AudioFormat.CHANNEL_IN_STEREO
+                var recorder = buildRecorder(config, channelMask)
+                if (recorder == null) {
+                    channelMask = AudioFormat.CHANNEL_IN_MONO
+                    recorder = buildRecorder(config, channelMask)
+                }
+                if (recorder == null) {
+                    report("⚠️ تعذّر التقاط صوت التلفاز: $lastAudioError")
+                    return@Thread
+                }
+                audioRecord = recorder
+                recorder.startRecording()
+
+                val isMono = channelMask == AudioFormat.CHANNEL_IN_MONO
+                val pcmBuffer = ByteArray(2048)
+                val startTime = System.currentTimeMillis()
+                var audible = false
+                var warned = false
+
+                while (isRunning.get()) {
+                    val read = recorder.read(pcmBuffer, 0, pcmBuffer.size)
+                    if (read < 0) break
+                    if (read == 0) continue
+
+                    if (isMono) {
+                        val out = ByteArray(read * 2)
+                        var i = 0
+                        var j = 0
+                        while (i + 1 < read) {
+                            out[j] = pcmBuffer[i]
+                            out[j + 1] = pcmBuffer[i + 1]
+                            out[j + 2] = pcmBuffer[i]
+                            out[j + 3] = pcmBuffer[i + 1]
+                            i += 2
+                            j += 4
+                        }
+                        audioOut.writeInt(j)
+                        audioOut.write(out, 0, j)
+                    } else {
+                        audioOut.writeInt(read)
+                        audioOut.write(pcmBuffer, 0, read)
+                    }
+                    audioOut.flush()
+
+                    if (!audible) {
+                        if (peakOf(pcmBuffer, read) > 200) {
+                            audible = true
+                            report("🔊 الصوت يُلتقط ويُرسل للهاتف")
+                        } else if (!warned && System.currentTimeMillis() - startTime > 6000) {
+                            warned = true
+                            report("⚠️ الصوت الملتقط صامت (قد يمنع التطبيق الحالي التقاط الصوت)")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                if (isRunning.get()) {
+                    report("⚠️ خطأ في إرسال الصوت: ${e.message ?: ""}".trim())
+                }
+            }
+        }.start()
+    }
+
+    private fun startControlReceiverThread(targetIp: String) {
+        Thread {
+            try {
+                val sock = Socket()
+                sock.connect(InetSocketAddress(targetIp, 8890), 5000)
+                sock.tcpNoDelay = true
+                controlSocket = sock
+                val reader = BufferedReader(InputStreamReader(sock.getInputStream()))
+                while (isRunning.get()) {
+                    val cmd = reader.readLine() ?: break
+                    TvRemoteService.executeCommand(cmd.trim())
+                }
+            } catch (_: Exception) {}
+        }.start()
+    }
+
+    private fun stopStreaming() {
+        isRunning.set(false)
+        restoreTvSpeaker()
+        try { audioRecord?.stop(); audioRecord?.release() } catch (_: Exception) {}
+        try { virtualDisplay?.release() } catch (_: Exception) {}
+        try { videoEncoder?.stop(); videoEncoder?.release() } catch (_: Exception) {}
+        try { mediaProjection?.stop() } catch (_: Exception) {}
+        try { videoSocket?.close() } catch (_: Exception) {}
+        try { audioSocket?.close() } catch (_: Exception) {}
+        try { controlSocket?.close() } catch (_: Exception) {}
+        audioRecord = null
+        virtualDisplay = null
+        videoEncoder = null
+        mediaProjection = null
+        videoSocket = null
+        audioSocket = null
+        controlSocket = null
+    }
+
+    override fun onDestroy() {
+        stopStreaming()
+        super.onDestroy()
+    }
+}
