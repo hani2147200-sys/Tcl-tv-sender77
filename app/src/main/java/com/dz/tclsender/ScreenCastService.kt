@@ -208,9 +208,19 @@ class ScreenCastService : Service() {
                 var logCounter = 0
                 var silentStreak = 0
                 var silenceReported = false
+                var emptyStreak = 0
+                var noDataReported = false
                 while (isRunning.get()) {
-                    val read = audioRecord?.read(pcmBuffer, 0, pcmBuffer.size) ?: -1
+                    // قراءة غير حاجبة: إذا كان النظام لا يغذي الالتقاط بأي
+                    // بيانات، read() الحاجبة تبقى معلقة للأبد بدون خطأ —
+                    // ولهذا لم تظهر أي رسالة. هنا نكتشف ذلك ونبلغ به.
+                    val read = audioRecord?.read(pcmBuffer, 0, pcmBuffer.size, AudioRecord.READ_NON_BLOCKING) ?: -1
                     if (read > 0) {
+                        emptyStreak = 0
+                        if (noDataReported) {
+                            noDataReported = false
+                            try { errorToastRunnable?.let { errorHandler.removeCallbacks(it) }; errorToastRunnable = null } catch (_: Exception) {}
+                        }
                         // قياس أعلى قيمة في العينة: إذا بقي 0 دائما فالتلفاز
                         // يرسل صمتا (مصدر HDMI، أو التلفاز مكتوم، أو التطبيق
                         // يمنع الالتقاط) — تشخيص يظهر في logcat.
@@ -254,6 +264,17 @@ class ScreenCastService : Service() {
                             audioOut.write(outBytes, 0, outBytes.size)
                             audioOut.flush()
                         }
+                    } else if (read == 0) {
+                        // لا تصل أي بيانات صوتية أصلا (~4 ثوانٍ متتالية):
+                        // النظام لا يغذي الالتقاط — نبلغ به برسالة.
+                        emptyStreak++
+                        if (!noDataReported && emptyStreak >= 200) {
+                            noDataReported = true
+                            val msg = "لا تصل أي بيانات صوتية من النظام - الالتقاط متوقف"
+                            Log.w("TCLCast", msg)
+                            showAudioError(msg)
+                        }
+                        try { Thread.sleep(20) } catch (_: Exception) {}
                     } else if (read < 0) {
                         Log.e("TCLCast", "AudioRecord.read error=$read")
                     }
