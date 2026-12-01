@@ -150,6 +150,8 @@ class ScreenCastService : Service() {
                 // ولا نكتم التلفاز: كتم الصوت / وضع الصوت على 0 يجعل
                 // AudioPlaybackCapture يلتقط صمتا (المزيج الملتقط يتبع مستوى الصوت).
 
+                val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
                 audioSocket = Socket(targetIp, 8889).apply { tcpNoDelay = true }
                 val audioOut = DataOutputStream(audioSocket!!.getOutputStream())
 
@@ -204,6 +206,8 @@ class ScreenCastService : Service() {
 
                 val pcmBuffer = ByteArray(minBuf)
                 var logCounter = 0
+                var silentStreak = 0
+                var silenceReported = false
                 while (isRunning.get()) {
                     val read = audioRecord?.read(pcmBuffer, 0, pcmBuffer.size) ?: -1
                     if (read > 0) {
@@ -220,6 +224,29 @@ class ScreenCastService : Service() {
                         }
                         if (++logCounter % 50 == 0) {
                             Log.d("TCLCast", "audio peak=$peak (0 = silence / صمت)")
+                        }
+                        if (peak == 0) {
+                            // صمت مستمر ~4 ثوانٍ مع صوت التلفاز مرفوع =
+                            // الالتقاط شغال لكن النظام يعطيه صمتا. نبلغ به
+                            // برسالة على الشاشة حتى يظهر بدون logcat.
+                            silentStreak++
+                            if (!silenceReported && silentStreak >= 100) {
+                                val vol = try { am.getStreamVolume(AudioManager.STREAM_MUSIC) } catch (_: Exception) { 0 }
+                                if (vol > 0) {
+                                    silenceReported = true
+                                    val msg = "الصوت الملتقط صامت رغم أن صوت التلفاز مرفوع - النظام يمنع الالتقاط"
+                                    Log.w("TCLCast", msg)
+                                    showAudioError(msg)
+                                } else {
+                                    silentStreak = 0
+                                }
+                            }
+                        } else {
+                            silentStreak = 0
+                            if (silenceReported) {
+                                silenceReported = false
+                                try { errorToastRunnable?.let { errorHandler.removeCallbacks(it) }; errorToastRunnable = null } catch (_: Exception) {}
+                            }
                         }
                         val outBytes = convert44kMonoTo48kStereo(pcmBuffer, read)
                         if (outBytes.isNotEmpty()) {
