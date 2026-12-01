@@ -14,6 +14,7 @@ import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import java.io.BufferedReader
 import java.io.DataOutputStream
@@ -127,7 +128,8 @@ class ScreenCastService : Service() {
                         videoEncoder!!.releaseOutputBuffer(outIndex, false)
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.e("TCLCast", "video thread failed: ${e.javaClass.simpleName} ${e.message}", e)
             } finally {
                 stopStreaming()
             }
@@ -139,22 +141,19 @@ class ScreenCastService : Service() {
         Thread {
             try {
                 Thread.sleep(800)
-                val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                val focusReq = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
-                            .build()
-                    )
-                    .build()
-                am.requestAudioFocus(focusReq)
+
+                // ملاحظة: لا نطلب Audio Focus هنا — طلب MAY_DUCK كان يخفض صوت
+                // التلفاز نفسه، أي يخفض الصوت الذي نحاول التقاطه.
+                // ولا نكتم التلفاز: كتم الصوت / وضع الصوت على 0 يجعل
+                // AudioPlaybackCapture يلتقط صمتا (المزيج الملتقط يتبع مستوى الصوت).
 
                 audioSocket = Socket(targetIp, 8889).apply { tcpNoDelay = true }
                 val audioOut = DataOutputStream(audioSocket!!.getOutputStream())
 
                 val config = AudioPlaybackCaptureConfiguration.Builder(mediaProjection!!)
                     .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                    .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                    .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
                     .build()
 
                 val sampleRate = 44100
@@ -176,26 +175,47 @@ class ScreenCastService : Service() {
                     .build()
 
                 if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+                    Log.e("TCLCast", "AudioRecord NOT initialized (state=${recorder.state}) - تحقق من إذن الميكروفون RECORD_AUDIO")
                     recorder.release()
                     return@Thread
                 }
 
                 audioRecord = recorder
                 audioRecord?.startRecording()
+                Log.i("TCLCast", "AudioRecord started - بدأ التقاط الصوت")
 
                 val pcmBuffer = ByteArray(minBuf)
+                var logCounter = 0
                 while (isRunning.get()) {
                     val read = audioRecord?.read(pcmBuffer, 0, pcmBuffer.size) ?: -1
                     if (read > 0) {
+                        // قياس أعلى قيمة في العينة: إذا بقي 0 دائما فالتلفاز
+                        // يرسل صمتا (مصدر HDMI، أو التلفاز مكتوم، أو التطبيق
+                        // يمنع الالتقاط) — تشخيص يظهر في logcat.
+                        var peak = 0
+                        var i = 0
+                        while (i + 1 < read) {
+                            val sample = (pcmBuffer[i].toInt() and 0xFF) or (pcmBuffer[i + 1].toInt() shl 8)
+                            val abs = kotlin.math.abs(sample)
+                            if (abs > peak) peak = abs
+                            i += 2
+                        }
+                        if (++logCounter % 50 == 0) {
+                            Log.d("TCLCast", "audio peak=$peak (0 = silence / صمت)")
+                        }
                         val outBytes = convert44kMonoTo48kStereo(pcmBuffer, read)
                         if (outBytes.isNotEmpty()) {
                             audioOut.writeInt(outBytes.size)
                             audioOut.write(outBytes, 0, outBytes.size)
                             audioOut.flush()
                         }
+                    } else if (read < 0) {
+                        Log.e("TCLCast", "AudioRecord.read error=$read")
                     }
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.e("TCLCast", "audio thread failed: ${e.javaClass.simpleName} ${e.message}", e)
+            }
         }.start()
     }
 
@@ -230,7 +250,9 @@ class ScreenCastService : Service() {
                     val cmd = reader.readLine() ?: break
                     TvRemoteService.executeCommand(cmd.trim())
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.e("TCLCast", "control thread failed: ${e.javaClass.simpleName} ${e.message}", e)
+            }
         }.start()
     }
 
