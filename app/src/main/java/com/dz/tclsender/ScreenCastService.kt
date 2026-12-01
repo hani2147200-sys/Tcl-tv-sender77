@@ -135,69 +135,48 @@ class ScreenCastService : Service() {
     }
     @SuppressLint("MissingPermission")
     private fun startAudioCaptureThread(targetIp: String) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || mediaProjection == null) return
         Thread {
-            var audioOut: DataOutputStream? = null
             try {
-                Thread.sleep(600)
-                audioSocket = Socket(targetIp, 8889).apply { tcpNoDelay = true }
-                audioOut = DataOutputStream(audioSocket!!.getOutputStream())
+                Thread.sleep(800)
+                val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                val focusReq = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                            .build()
+                    )
+                    .build()
+                am.requestAudioFocus(focusReq)
 
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || mediaProjection == null) {
-                    sendAudioDiagnostic(audioOut, "خطأ: الإصدار أقل من 10 أو البث غير جاهز")
-                    return@Thread
-                }
+                audioSocket = Socket(targetIp, 8889).apply { tcpNoDelay = true }
+                val audioOut = DataOutputStream(audioSocket!!.getOutputStream())
 
                 val config = AudioPlaybackCaptureConfiguration.Builder(mediaProjection!!)
                     .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
-                    .addMatchingUsage(AudioAttributes.USAGE_GAME)
-                    .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
                     .build()
 
-                val rates = intArrayOf(48000, 44100)
-                val masks = intArrayOf(AudioFormat.CHANNEL_IN_STEREO, AudioFormat.CHANNEL_IN_MONO)
+                val sampleRate = 44100
+                val channelMask = AudioFormat.CHANNEL_IN_MONO
+                val minBuf = AudioRecord.getMinBufferSize(
+                    sampleRate, channelMask, AudioFormat.ENCODING_PCM_16BIT
+                )
 
-                var recorder: AudioRecord? = null
-                var chosenRate = 48000
-                var isMono = false
-                var minBuf = 0
-                var lastErr = "لم يتم تهيئة AudioRecord (غير مدعوم في نواة التلفاز)"
+                val recorder = AudioRecord.Builder()
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(channelMask)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(minBuf * 4)
+                    .setAudioPlaybackCaptureConfig(config)
+                    .build()
 
-                outer@ for (rate in rates) {
-                    for (mask in masks) {
-                        val bufSize = AudioRecord.getMinBufferSize(
-                            rate, mask, AudioFormat.ENCODING_PCM_16BIT
-                        )
-                        if (bufSize <= 0) continue
-                        try {
-                            val r = AudioRecord.Builder()
-                                .setAudioFormat(
-                                    AudioFormat.Builder()
-                                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                                        .setSampleRate(rate)
-                                        .setChannelMask(mask)
-                                        .build()
-                                )
-                                .setBufferSizeInBytes(bufSize * 2)
-                                .setAudioPlaybackCaptureConfig(config)
-                                .build()
-                            if (r.state == AudioRecord.STATE_INITIALIZED) {
-                                recorder = r
-                                chosenRate = rate
-                                isMono = (mask == AudioFormat.CHANNEL_IN_MONO)
-                                minBuf = bufSize
-                                break@outer
-                            } else {
-                                lastErr = "فشل تهيئة الصوت (State=${r.state})"
-                                r.release()
-                            }
-                        } catch (e: Exception) {
-                            lastErr = "استثناء: ${e.message}"
-                        }
-                    }
-                }
-
-                if (recorder == null) {
-                    sendAudioDiagnostic(audioOut, lastErr)
+                if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+                    recorder.release()
                     return@Thread
                 }
 
@@ -208,59 +187,36 @@ class ScreenCastService : Service() {
                 while (isRunning.get()) {
                     val read = audioRecord?.read(pcmBuffer, 0, pcmBuffer.size) ?: -1
                     if (read > 0) {
-                        val outBytes = convertTo48kStereo(pcmBuffer, read, chosenRate, isMono)
+                        val outBytes = convert44kMonoTo48kStereo(pcmBuffer, read)
                         if (outBytes.isNotEmpty()) {
                             audioOut.writeInt(outBytes.size)
                             audioOut.write(outBytes, 0, outBytes.size)
                             audioOut.flush()
                         }
-                    } else if (read < 0) {
-                        sendAudioDiagnostic(audioOut, "خطأ قراءة الصوت: $read")
-                        break
                     }
                 }
-            } catch (e: Exception) {
-                try {
-                    if (audioOut != null) sendAudioDiagnostic(audioOut, "خطأ اتصال الصوت: ${e.message}")
-                } catch (_: Exception) {}
-            }
+            } catch (_: Exception) {}
         }.start()
     }
 
-    private fun sendAudioDiagnostic(out: DataOutputStream, msg: String) {
-        try {
-            val bytes = msg.toByteArray(Charsets.UTF_8)
-            out.writeInt(-1)
-            out.writeInt(bytes.size)
-            out.write(bytes)
-            out.flush()
-        } catch (_: Exception) {}
-    }
-
-    private fun convertTo48kStereo(input: ByteArray, length: Int, srcRate: Int, isMono: Boolean): ByteArray {
-        val bytesPerSample = if (isMono) 2 else 4
-        val sampleCount = length / bytesPerSample
+    private fun convert44kMonoTo48kStereo(input: ByteArray, length: Int): ByteArray {
+        val sampleCount = length / 2
         if (sampleCount <= 0) return ByteArray(0)
-        if (srcRate == 48000 && !isMono) {
-            return input.copyOf(length)
-        }
-        val ratio = 48000.0 / srcRate.toDouble()
+        val ratio = 48000.0 / 44100.0
         val outSamples = (sampleCount * ratio).toInt()
         val out = ByteArray(outSamples * 4)
 
         for (i in 0 until outSamples) {
             val srcIdx = (i / ratio).toInt().coerceIn(0, sampleCount - 1)
-            val byteOffset = srcIdx * bytesPerSample
-            val l1 = input[byteOffset]
-            val l2 = input[byteOffset + 1]
-            val r1 = if (isMono) l1 else input[byteOffset + 2]
-            val r2 = if (isMono) l2 else input[byteOffset + 3]
+            val byteOffset = srcIdx * 2
+            val b1 = input[byteOffset]
+            val b2 = input[byteOffset + 1]
 
             val outOffset = i * 4
-            out[outOffset] = l1
-            out[outOffset + 1] = l2
-            out[outOffset + 2] = r1
-            out[outOffset + 3] = r2
+            out[outOffset] = b1
+            out[outOffset + 1] = b2
+            out[outOffset + 2] = b1
+            out[outOffset + 3] = b2
         }
         return out
     }
