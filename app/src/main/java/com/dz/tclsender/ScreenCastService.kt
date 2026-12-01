@@ -240,12 +240,24 @@ class ScreenCastService : Service() {
     }
 
     // يعرض خطأ الصوت على شاشة التلفاز مباشرة (Toast) حتى يظهر
-    // سبب الفشل بدون الحاجة إلى logcat.
+    // سبب الفشل بدون الحاجة إلى logcat. الرسالة تتكرر كل 5 ثوانٍ
+    // طالما البث شغال، لأنها تظهر داخل الصورة المبثوثة نفسها
+    // فيشوفها المستخدم على الهاتف بدون ما يخرج من أي تطبيق.
+    private val errorHandler = Handler(Looper.getMainLooper())
+    private var errorToastRunnable: Runnable? = null
+
     private fun showAudioError(msg: String) {
         try {
-            Handler(Looper.getMainLooper()).post {
-                Toast.makeText(applicationContext, msg, Toast.LENGTH_LONG).show()
+            errorToastRunnable?.let { errorHandler.removeCallbacks(it) }
+            val r = object : Runnable {
+                override fun run() {
+                    if (!isRunning.get()) return
+                    Toast.makeText(applicationContext, msg, Toast.LENGTH_LONG).show()
+                    errorHandler.postDelayed(this, 5000)
+                }
             }
+            errorToastRunnable = r
+            errorHandler.post(r)
         } catch (_: Exception) {}
     }
 
@@ -288,6 +300,7 @@ class ScreenCastService : Service() {
 
     private fun stopStreaming() {
         isRunning.set(false)
+        try { errorToastRunnable?.let { errorHandler.removeCallbacks(it) } } catch (_: Exception) {}
         try { audioRecord?.stop(); audioRecord?.release() } catch (_: Exception) {}
         try { virtualDisplay?.release() } catch (_: Exception) {}
         try { videoEncoder?.stop(); videoEncoder?.release() } catch (_: Exception) {}
