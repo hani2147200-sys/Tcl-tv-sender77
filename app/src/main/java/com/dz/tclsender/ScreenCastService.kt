@@ -251,3 +251,101 @@ class ScreenCastService : Service() {
             } else {
                 val html = """
                     <!DOCTYPE html>
+                    }
+                    Thread.sleep(35)
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            try { client.close() } catch (_: Exception) {}
+        }
+    }
+
+    private fun startDirectTcpStream(targetIp: String, projection: MediaProjection) {
+        Thread {
+            try {
+                report("جاري الاتصال بالهاتف $targetIp ...")
+                val vs = Socket()
+                vs.connect(InetSocketAddress(targetIp, 8888), 5000)
+                vs.tcpNoDelay = true
+                vs.sendBufferSize = 65536
+                videoSocket = vs
+                val videoOut = DataOutputStream(vs.getOutputStream())
+
+                val width = 960
+                val height = 540
+                val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+                    setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                    setInteger(MediaFormat.KEY_BIT_RATE, 1_500_000)
+                    setInteger(MediaFormat.KEY_FRAME_RATE, 25)
+                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                    setInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES, 1)
+                }
+
+                val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                videoEncoder = encoder
+                val surface = encoder.createInputSurface()
+                encoder.start()
+
+                virtualDisplay = projection.createVirtualDisplay(
+                    "TCLCast", width, height, 140,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                    surface, null, null
+                )
+
+                val bufferInfo = MediaCodec.BufferInfo()
+                while (isRunning.get()) {
+                    val outIndex = encoder.dequeueOutputBuffer(bufferInfo, 20_000)
+                    if (outIndex >= 0) {
+                        val encodedData = encoder.getOutputBuffer(outIndex)
+                        if (encodedData != null && bufferInfo.size > 0) {
+                            val bytes = ByteArray(bufferInfo.size)
+                            encodedData.position(bufferInfo.offset)
+                            encodedData.get(bytes)
+                            videoOut.writeInt(bytes.size)
+                            videoOut.writeLong(bufferInfo.presentationTimeUs)
+                            videoOut.write(bytes)
+                            videoOut.flush()
+                        }
+                        encoder.releaseOutputBuffer(outIndex, false)
+                    }
+                }
+            } catch (e: Exception) {
+                if (isRunning.get()) Log.w(TAG, "Direct TCP stream ended: ${e.message}")
+            }
+        }.start()
+    }
+
+    private fun stopStreaming() {
+        isRunning.set(false)
+        restoreTvSpeaker()
+        try { httpServerSocket?.close() } catch (_: Exception) {}
+        try { imageReader?.close() } catch (_: Exception) {}
+        try { imageThread?.quitSafely() } catch (_: Exception) {}
+        try { audioRecord?.stop(); audioRecord?.release() } catch (_: Exception) {}
+        try { virtualDisplay?.release() } catch (_: Exception) {}
+        try { httpVirtualDisplay?.release() } catch (_: Exception) {}
+        try { videoEncoder?.stop(); videoEncoder?.release() } catch (_: Exception) {}
+        try { mediaProjection?.stop() } catch (_: Exception) {}
+        try { videoSocket?.close() } catch (_: Exception) {}
+        try { audioSocket?.close() } catch (_: Exception) {}
+        try { controlSocket?.close() } catch (_: Exception) {}
+        httpServerSocket = null
+        imageReader = null
+        imageThread = null
+        audioRecord = null
+        virtualDisplay = null
+        httpVirtualDisplay = null
+        videoEncoder = null
+        mediaProjection = null
+        videoSocket = null
+        audioSocket = null
+        controlSocket = null
+    }
+
+    override fun onDestroy() {
+        stopStreaming()
+        super.onDestroy()
+    }
+}
