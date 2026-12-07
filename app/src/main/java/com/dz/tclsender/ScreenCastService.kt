@@ -376,7 +376,7 @@ class ScreenCastService : Service() {
         } catch (_: Exception) { null }
     }
  
-    }
+    
 
     private fun startDirectTcpStream(targetIp: String, projection: MediaProjection) {
         Thread {
