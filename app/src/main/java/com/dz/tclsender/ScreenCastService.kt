@@ -208,7 +208,7 @@ class ScreenCastService : Service() {
         }.start()
     }
 
-    private fun handleHttpClient(client: Socket) {
+       private fun handleHttpClient(client: Socket) {
         try {
             client.tcpNoDelay = true
             val reader = BufferedReader(InputStreamReader(client.getInputStream()))
@@ -219,7 +219,67 @@ class ScreenCastService : Service() {
             }
 
             val out = client.getOutputStream()
-            if (requestLine.contains("/stream") || requestLine.contains("GET / ")) {
+
+            if (requestLine.contains("/audio")) {
+                // مسار الصوت المباشر بصيغة WAV Stream
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+                    ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    client.close()
+                    return
+                }
+                val proj = mediaProjection ?: run { client.close(); return }
+                val config = AudioPlaybackCaptureConfiguration.Builder(proj)
+                    .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                    .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                    .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                    .build()
+
+                var channelMask = AudioFormat.CHANNEL_IN_STEREO
+                var recorder = buildRecorder(config, channelMask)
+                if (recorder == null) {
+                    channelMask = AudioFormat.CHANNEL_IN_MONO
+                    recorder = buildRecorder(config, channelMask)
+                }
+                if (recorder == null) { client.close(); return }
+
+                val wavHeader = createStreamingWavHeader(48000, 2, 16)
+                val headers = (
+                    "HTTP/1.1 200 OK\r\n" +
+                    "Access-Control-Allow-Origin: *\r\n" +
+                    "Cache-Control: no-cache\r\n" +
+                    "Content-Type: audio/wav\r\n\r\n"
+                ).toByteArray(Charsets.UTF_8)
+                out.write(headers)
+                out.write(wavHeader)
+                out.flush()
+
+                recorder.startRecording()
+                val isMono = channelMask == AudioFormat.CHANNEL_IN_MONO
+                val pcm = ByteArray(2048)
+                try {
+                    while (isRunning.get() && !client.isClosed) {
+                        val read = recorder.read(pcm, 0, pcm.size)
+                        if (read <= 0) continue
+                        if (isMono) {
+                            val stereo = ByteArray(read * 2)
+                            var i = 0; var j = 0
+                            while (i + 1 < read) {
+                                stereo[j] = pcm[i]; stereo[j + 1] = pcm[i + 1]
+                                stereo[j + 2] = pcm[i]; stereo[j + 3] = pcm[i + 1]
+                                i += 2; j += 4
+                            }
+                            out.write(stereo, 0, j)
+                        } else {
+                            out.write(pcm, 0, read)
+                        }
+                        out.flush()
+                    }
+                } finally {
+                    try { recorder.stop(); recorder.release() } catch (_: Exception) {}
+                }
+            } else if (requestLine.contains("/stream")) {
+                // مسار الفيديو MJPEG
                 val headers = (
                     "HTTP/1.1 200 OK\r\n" +
                     "Access-Control-Allow-Origin: *\r\n" +
@@ -247,15 +307,75 @@ class ScreenCastService : Service() {
                         out.flush()
                     }
                     Thread.sleep(35)
-                                    
                 }
+            } else {
+                // الصفحة الرئيسية تجمع الفيديو والصوت معاً
+                val html = """
+                    <!DOCTYPE html>
+                    <html><body style="margin:0;background:#000;display:flex;flex-direction:column;justify-content:center;align-items:center;height:100vh;">
+                    <img src="/stream" style="max-width:100%;max-height:85vh;object-fit:contain;" />
+                    <audio src="/audio" controls autoplay style="margin-top:10px;"></audio>
+                    </body></html>
+                """.trimIndent().toByteArray(Charsets.UTF_8)
+                val resp = (
+                    "HTTP/1.1 200 OK\r\n" +
+                    "Access-Control-Allow-Origin: *\r\n" +
+                    "Content-Type: text/html; charset=utf-8\r\n" +
+                    "Content-Length: ${html.size}\r\n\r\n"
+                ).toByteArray(Charsets.UTF_8)
+                out.write(resp)
+                out.write(html)
+                out.flush()
             }
         } catch (_: Exception) {
-            
-        
         } finally {
             try { client.close() } catch (_: Exception) {}
         }
+    }
+
+    private fun createStreamingWavHeader(sampleRate: Int, channels: Int, bitsPerSample: Int): ByteArray {
+        val byteRate = sampleRate * channels * bitsPerSample / 8
+        val dataSize = 0x7FFFFFF0 // بث مستمر
+        val totalSize = dataSize + 36
+        return byteArrayOf(
+            'R'.code.toByte(), 'I'.code.toByte(), 'F'.code.toByte(), 'F'.code.toByte(),
+            (totalSize and 0xff).toByte(), ((totalSize shr 8) and 0xff).toByte(),
+            ((totalSize shr 16) and 0xff).toByte(), ((totalSize shr 24) and 0xff).toByte(),
+            'W'.code.toByte(), 'A'.code.toByte(), 'V'.code.toByte(), 'E'.code.toByte(),
+            'f'.code.toByte(), 'm'.code.toByte(), 't'.code.toByte(), ' '.code.toByte(),
+            16, 0, 0, 0, 1, 0, channels.toByte(), 0,
+            (sampleRate and 0xff).toByte(), ((sampleRate shr 8) and 0xff).toByte(),
+            ((sampleRate shr 16) and 0xff).toByte(), ((sampleRate shr 24) and 0xff).toByte(),
+            (byteRate and 0xff).toByte(), ((byteRate shr 8) and 0xff).toByte(),
+            ((byteRate shr 16) and 0xff).toByte(), ((byteRate shr 24) and 0xff).toByte(),
+            (channels * bitsPerSample / 8).toByte(), 0, bitsPerSample.toByte(), 0,
+            'd'.code.toByte(), 'a'.code.toByte(), 't'.code.toByte(), 'a'.code.toByte(),
+            (dataSize and 0xff).toByte(), ((dataSize shr 8) and 0xff).toByte(),
+            ((dataSize shr 16) and 0xff).toByte(), ((dataSize shr 24) and 0xff).toByte()
+        )
+    }
+
+    private fun buildRecorder(config: AudioPlaybackCaptureConfiguration, channelMask: Int): AudioRecord? {
+        return try {
+            val sampleRate = 48000
+            val minBuf = AudioRecord.getMinBufferSize(sampleRate, channelMask, AudioFormat.ENCODING_PCM_16BIT)
+            if (minBuf <= 0) return null
+            @SuppressLint("MissingPermission")
+            val r = AudioRecord.Builder()
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(channelMask)
+                        .build()
+                )
+                .setBufferSizeInBytes(minBuf * 2)
+                .setAudioPlaybackCaptureConfig(config)
+                .build()
+            if (r.state == AudioRecord.STATE_INITIALIZED) r else { r.release(); null }
+        } catch (_: Exception) { null }
+    }
+ 
     }
 
     private fun startDirectTcpStream(targetIp: String, projection: MediaProjection) {
