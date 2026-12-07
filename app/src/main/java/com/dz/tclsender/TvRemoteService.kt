@@ -53,7 +53,7 @@ class TvRemoteService : AccessibilityService() {
         }
     }
 
-    private fun swipe(x1: Float, y1: Float, x2: Float, y2: Float) {
+        private fun swipe(x1: Float, y1: Float, x2: Float, y2: Float) {
         val path = Path().apply {
             moveTo(x1, y1)
             lineTo(x2, y2)
@@ -63,4 +63,13 @@ class TvRemoteService : AccessibilityService() {
             .build()
         dispatchGesture(gesture, null, null)
     }
+
+    fun performTap(x: Float, y: Float) {
+        val path = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 50))
+            .build()
+        dispatchGesture(gesture, null, null)
+    }
+
 }
