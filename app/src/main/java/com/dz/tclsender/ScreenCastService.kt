@@ -247,15 +247,12 @@ class ScreenCastService : Service() {
                         out.flush()
                     }
                     Thread.sleep(35)
-                }
-            } else {
-                val html = """
-                    <!DOCTYPE html>
-                    }
-                    Thread.sleep(35)
+                                    
                 }
             }
         } catch (_: Exception) {
+            
+        
         } finally {
             try { client.close() } catch (_: Exception) {}
         }
