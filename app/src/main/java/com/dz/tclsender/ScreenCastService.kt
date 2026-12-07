@@ -219,7 +219,23 @@ class ScreenCastService : Service() {
             }
 
             val out = client.getOutputStream()
-
+if (requestLine.contains("/tap")) {
+                val q = requestLine.substringAfter("?", "").substringBefore(" ")
+                val x = q.substringAfter("x=", "").substringBefore("&").toFloatOrNull()
+                val y = q.substringAfter("y=", "").substringBefore("&").toFloatOrNull()
+                if (x != null && y != null) {
+                    val m = resources.displayMetrics
+                    TvRemoteService.instance?.performTap(x * m.widthPixels, y * m.heightPixels)
+                }
+                out.write("HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 2\r\n\r\nOK".toByteArray())
+                out.flush(); return
+            }
+            if (requestLine.contains("/action")) {
+                val t = requestLine.substringAfter("type=", "").substringBefore(" ").substringBefore("&")
+                if (t.isNotEmpty()) TvRemoteService.executeCommand(t)
+                out.write("HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 2\r\n\r\nOK".toByteArray())
+                out.flush(); return
+            }
             if (requestLine.contains("/audio")) {
                 // مسار الصوت المباشر بصيغة WAV Stream
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
@@ -310,12 +326,18 @@ class ScreenCastService : Service() {
                 }
             } else {
                 // الصفحة الرئيسية تجمع الفيديو والصوت معاً
-                val html = """
-                    <!DOCTYPE html>
-                    <html><body style="margin:0;background:#000;display:flex;flex-direction:column;justify-content:center;align-items:center;height:100vh;">
-                    <img src="/stream" style="max-width:100%;max-height:85vh;object-fit:contain;" />
-                    <audio src="/audio" controls autoplay style="margin-top:10px;"></audio>
-                    </body></html>
+val html = """
+                    <!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+                    <style>body{margin:0;background:#000;display:flex;flex-direction:column;justify-content:center;align-items:center;height:100vh;overflow:hidden}
+                    #tv{width:100%;height:85vh;object-fit:contain;touch-action:none}.c{display:flex;gap:10px;margin-top:8px}
+                    button{padding:8px 16px;border-radius:20px;background:#222;color:#fff;border:1px solid #555}</style></head>
+                    <body><img id="tv" src="/stream"/><div class="c">
+                    <button onclick="fetch('/action?type=BACK')">◀ رجوع</button>
+                    <button onclick="fetch('/action?type=HOME')">⌂ الرئيسية</button>
+                    <audio src="/audio" controls style="height:32px"></audio></div>
+                    <script>window.remoteTouchActive=true;const img=document.getElementById('tv');
+                    img.onclick=function(e){if(!window.remoteTouchActive)return;const r=img.getBoundingClientRect();
+                    fetch('/tap?x='+((e.clientX-r.left)/r.width).toFixed(4)+'&y='+((e.clientY-r.top)/r.height).toFixed(4));};</script></body></html>
                 """.trimIndent().toByteArray(Charsets.UTF_8)
                 val resp = (
                     "HTTP/1.1 200 OK\r\n" +
