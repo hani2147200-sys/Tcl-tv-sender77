@@ -191,11 +191,12 @@ class ScreenCastService : Service() {
 
                 val baos = ByteArrayOutputStream()
                 cropped.compress(Bitmap.CompressFormat.JPEG, 50, baos)
-                cropped.recycle()
-                latestJpegFrame = baos.toB
-                yteArray()
+                                cropped.recycle()
+                latestJpegFrame = baos.toByteArray()
+            } catch (e: Exception) {
                 Log.e(TAG, "Frame error: ${e.message}")
             } finally {
+                
                 image.close()
             }
         }, handler)
