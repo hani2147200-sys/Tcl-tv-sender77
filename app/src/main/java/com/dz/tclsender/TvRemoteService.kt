@@ -64,12 +64,41 @@ class TvRemoteService : AccessibilityService() {
         dispatchGesture(gesture, null, null)
     }
 
-    fun performTap(x: Float, y: Float) {
+        fun performTap(x: Float, y: Float) {
+        val root = rootInActiveWindow
+        if (root != null) {
+            val target = findNodeAt(root, x.toInt(), y.toInt())
+            if (target != null) {
+                var clickable: AccessibilityNodeInfo? = target
+                while (clickable != null && !clickable.isClickable) {
+                    clickable = clickable.parent
+                }
+                if (clickable != null) {
+                    clickable.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                    clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    return
+                }
+            }
+        }
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, 50))
             .build()
         dispatchGesture(gesture, null, null)
     }
+
+    private fun findNodeAt(node: AccessibilityNodeInfo, x: Int, y: Int): AccessibilityNodeInfo? {
+        val rect = android.graphics.Rect()
+        node.getBoundsInScreen(rect)
+        if (!rect.contains(x, y)) return null
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val found = findNodeAt(child, x, y)
+            if (found != null) return found
+        }
+        return node
+    }
+
+    
 
 }
