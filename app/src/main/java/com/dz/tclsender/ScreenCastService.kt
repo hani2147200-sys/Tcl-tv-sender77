@@ -236,29 +236,9 @@ class ScreenCastService : Service() {
                 return
             }
 
-            if (requestLine.contains("/audio")) {
+                        if (requestLine.contains("/audio")) {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
-                    ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    client.close()
-                    return
-                }
-                val proj = mediaProjection ?: run { client.close(); return }
-                val config = AudioPlaybackCaptureConfiguration.Builder(proj)
-                    .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
-                    .addMatchingUsage(AudioAttributes.USAGE_GAME)
-                    .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
-                    .build()
-
-                var recorder = buildRecorder(config, AudioFormat.CHANNEL_IN_STEREO)
-                var channelMask = AudioFormat.CHANNEL_IN_STEREO
-                if (recorder == null) {
-                    recorder = buildRecorder(config, AudioFormat.CHANNEL_IN_MONO)
-                    channelMask = AudioFormat.CHANNEL_IN_MONO
-                }
-                if (recorder == null) {
-                    client.clo
-                    se()
+                        
                     ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
                 ) {
                     client.close()
