@@ -223,10 +223,12 @@ if (requestLine.contains("/tap")) {
                 val q = requestLine.substringAfter("?", "").substringBefore(" ")
                 val x = q.substringAfter("x=", "").substringBefore("&").toFloatOrNull()
                 val y = q.substringAfter("y=", "").substringBefore("&").toFloatOrNull()
-                if (x != null && y != null) {
-                    val m = resources.displayMetrics
-                    TvRemoteService.instance?.performTap(x * m.widthPixels, y * m.heightPixels)
-                }
+                                val wm = getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
+                val realMetrics = android.util.DisplayMetrics()
+                @Suppress("DEPRECATION")
+                wm.defaultDisplay.getRealMetrics(realMetrics)
+                TvRemoteService.instance?.performTap(x * realMetrics.widthPixels, y * realMetrics.heightPixels)
+                
                 out.write("HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 2\r\n\r\nOK".toByteArray())
                 out.flush(); return
             }
@@ -335,9 +337,9 @@ val html = """
                     <button onclick="fetch('/action?type=BACK')">◀ رجوع</button>
                     <button onclick="fetch('/action?type=HOME')">⌂ الرئيسية</button>
                     <audio src="/audio" controls style="height:32px"></audio></div>
-                    <script>window.remoteTouchActive=true;const img=document.getElementById('tv');
-                    img.onclick=function(e){if(!window.remoteTouchActive)return;const r=img.getBoundingClientRect();
-                    fetch('/tap?x='+((e.clientX-r.left)/r.width).toFixed(4)+'&y='+((e.clientY-r.top)/r.height).toFixed(4));};</script></body></html>
+                    <script>const img=document.getElementById('tv');img.onclick=function(e){const r=img.getBoundingClientRect();const natRatio=img.naturalWidth/img.naturalHeight||16/9;const boxRatio=r.width/r.height;let rw=r.width,rh=r.height,ox=0,oy=0;if(boxRatio>natRatio){rw=r.height*natRatio;ox=(r.width-rw)/2;}else{rh=r.width/natRatio;oy=(r.height-rh)/2;}const nx=(e.clientX-r.left-ox)/rw;const ny=(e.clientY-r.top-oy)/rh;if(nx>=0&&nx<=1&&ny>=0&&ny<=1)fetch('/tap?x='+nx.toFixed(4)+'&y='+ny.toFixed(4));};</script>
+                    
+                    
                 """.trimIndent().toByteArray(Charsets.UTF_8)
                 val resp = (
                     "HTTP/1.1 200 OK\r\n" +
