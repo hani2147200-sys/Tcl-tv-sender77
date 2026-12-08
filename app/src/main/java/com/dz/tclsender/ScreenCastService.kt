@@ -356,7 +356,7 @@ val html = """
                 out.write(html)
                 out.flush()
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
         } finally {
             try { client.close() } catch (_: Exception) {}
         }
