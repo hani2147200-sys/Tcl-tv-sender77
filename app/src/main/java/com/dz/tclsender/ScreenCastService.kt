@@ -35,7 +35,10 @@ import java.io.InputStreamReader
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
+import dadb.AdbKeyPair
 import dadb.Dadb
+import java.io.File
+
 
 class ScreenCastService : Service() {
 
@@ -61,21 +64,32 @@ class ScreenCastService : Service() {
     private val isRunning = AtomicBoolean(false)
     @Volatile private var localAdb: Dadb? = null
 
+        private fun getOrCreateKeyPair(): AdbKeyPair {
+        val priv = File(filesDir, "adbkey")
+        val pub = File(filesDir, "adbkey.pub")
+        if (!priv.exists() || !pub.exists()) {
+            AdbKeyPair.generate(priv, pub)
+        }
+        return AdbKeyPair.read(priv, pub)
+    }
+
     private fun runAdbShell(cmd: String) {
         Thread {
             try {
                 if (localAdb == null) {
-                    localAdb = Dadb.create("127.0.0.1", 5555)
+                    localAdb = Dadb.create("127.0.0.1", 5555, getOrCreateKeyPair())
                 }
                 localAdb?.shell(cmd)
             } catch (e: Exception) {
                 localAdb = null
                 try {
-                    localAdb = Dadb.create("127.0.0.1", 5555)
+                    localAdb = Dadb.create("127.0.0.1", 5555, getOrCreateKeyPair())
                     localAdb?.shell(cmd)
                 } catch (_: Exception) {}
             }
         }.start()
+    
+    }
 
     }
 
