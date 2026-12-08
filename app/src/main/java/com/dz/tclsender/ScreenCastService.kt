@@ -358,9 +358,9 @@ val html = """
             }
         } catch (e: Exception) {
         } finally {
-            try { client.close() } catch (_: Exception) {}
+            try { client.close() } catch (e: Exception) {}
         }
-    
+        }
 
     private fun createStreamingWavHeader(sampleRate: Int, channels: Int, bitsPerSample: Int): ByteArray {
         val byteRate = sampleRate * channels * bitsPerSample / 8
