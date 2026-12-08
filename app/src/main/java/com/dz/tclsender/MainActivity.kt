@@ -21,6 +21,7 @@ import java.net.InetAddress
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+
 class MainActivity : AppCompatActivity() {
 
     private lateinit var etIp: EditText
