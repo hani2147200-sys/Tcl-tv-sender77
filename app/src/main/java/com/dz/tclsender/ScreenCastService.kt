@@ -223,6 +223,9 @@ if (requestLine.contains("/tap")) {
                 val q = requestLine.substringAfter("?", "").substringBefore(" ")
                 val x = q.substringAfter("x=", "").substringBefore("&").toFloatOrNull()
                 val y = q.substringAfter("y=", "").substringBefore("&").toFloatOrNull()
+                if (x != null && y != null) {
+
+                    
                                 val wm = getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
                 val realMetrics = android.util.DisplayMetrics()
                 @Suppress("DEPRECATION")
