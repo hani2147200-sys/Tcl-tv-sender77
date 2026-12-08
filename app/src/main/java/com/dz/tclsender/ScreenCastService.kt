@@ -128,8 +128,21 @@ class ScreenCastService : Service() {
             .build()
         startForeground(1, notification)
     }
+        private var wakeLock: android.os.PowerManager.WakeLock? = null
+    private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
+
     private fun startStreaming(resultCode: Int, data: Intent) {
         if (isRunning.getAndSet(true)) return
+
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+            wakeLock = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "TclSender::CastWake")
+            wakeLock?.acquire()
+            val wmWifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager
+            @Suppress("DEPRECATION")
+            wifiLock = wmWifi.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "TclSender::CastWifi")
+            wifiLock?.acquire()
+        } catch (_: Exception) {}
 
         val mpManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         mediaProjection = mpManager.getMediaProjection(resultCode, data)
@@ -139,8 +152,8 @@ class ScreenCastService : Service() {
         @Suppress("DEPRECATION")
         wm.defaultDisplay.getRealMetrics(metrics)
 
-        val width = 1280
-        val height = 720
+        val width = 640
+        val height = 360
         val density = metrics.densityDpi
 
         imageThread = HandlerThread("ScreenCaptureThread").apply { start() }
@@ -177,10 +190,10 @@ class ScreenCastService : Service() {
                 if (cropped != bitmap) bitmap.recycle()
 
                 val baos = ByteArrayOutputStream()
-                cropped.compress(Bitmap.CompressFormat.JPEG, 70, baos)
+                cropped.compress(Bitmap.CompressFormat.JPEG, 50, baos)
                 cropped.recycle()
-                latestJpegFrame = baos.toByteArray()
-            } catch (e: Exception) {
+                latestJpegFrame = baos.toB
+                yteArray()
                 Log.e(TAG, "Frame error: ${e.message}")
             } finally {
                 image.close()
@@ -211,7 +224,7 @@ class ScreenCastService : Service() {
                 if (line.isNullOrEmpty()) break
             }
 
-                        val out = client.getOutputStream()
+                                    val out = client.getOutputStream()
 
             if (requestLine.contains("/tap")) {
                 val q = requestLine.substringAfter("?").substringBefore(" ")
@@ -224,11 +237,34 @@ class ScreenCastService : Service() {
                     wm.defaultDisplay.getRealMetrics(realMetrics)
                     val px = (x * realMetrics.widthPixels).toInt()
                     val py = (y * realMetrics.heightPixels).toInt()
-                    runAdbShell("input tap $px $py")
+                    runAdbShell("input swipe $px $py $px $py 70")
                 }
                 out.write("HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 2\r\n\r\nok".toByteArray())
                 out.flush()
                 return
+            }
+
+            if (requestLine.contains("/swipe")) {
+                val q = requestLine.substringAfter("?").substringBefore(" ")
+                val x1 = q.substringAfter("x1=").substringBefore("&").toFloatOrNull()
+                val y1 = q.substringAfter("y1=").substringBefore("&").toFloatOrNull()
+                val x2 = q.substringAfter("x2=").substringBefore("&").toFloatOrNull()
+                val y2 = q.substringAfter("y2=").substringBefore("&").toFloatOrNull()
+                if (x1 != null && y1 != null && x2 != null && y2 != null) {
+                    val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                    val realMetrics = DisplayMetrics()
+                    @Suppress("DEPRECATION")
+                    wm.defaultDisplay.getRealMetrics(realMetrics)
+                    val px1 = (x1 * realMetrics.widthPixels).toInt()
+                    val py1 = (y1 * realMetrics.heightPixels).toInt()
+                    val px2 = (x2 * realMetrics.widthPixels).toInt()
+                    val py2 = (y2 * realMetrics.heightPixels).toInt()
+                    runAdbShell("input swipe $px1 $py1 $px2 $py2 220")
+                }
+                out.write("HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 2\r\n\r\nok".toByteArray())
+                out.flush()
+                return
+           
             }
 
             if (requestLine.contains("/action")) {
@@ -350,39 +386,44 @@ class ScreenCastService : Service() {
                     Thread.sleep(35)
                 }
             } else {
-                val pageHtml = "<!DOCTYPE html><html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\">" +
+                            val pageHtml = "<!DOCTYPE html><html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\">" +
                 "<style>body{margin:0;background:#0a0a0f;display:flex;flex-direction:column;align-items:center;height:100vh;overflow:hidden;font-family:sans-serif;color:#fff}" +
                 "#box{position:relative;width:100%;height:56vh;background:#000;display:flex;align-items:center;justify-content:center}" +
                 "#tv{width:100%;height:100%;object-fit:contain}" +
-                "#cursor{position:absolute;width:22px;height:22px;pointer-events:none;left:50%;top:50%;transform:translate(-2px,-2px);z-index:10;filter:drop-shadow(0 0 3px #000)}" +
+                "#cursor{position:absolute;width:34px;height:34px;pointer-events:none;left:50%;top:50%;transform:translate(-4px,-3px);z-index:10;filter:drop-shadow(0 0 4px #000)}" +
                 ".bar{display:flex;gap:8px;padding:8px;width:100%;box-sizing:border-box;justify-content:center;background:#14141f;border-top:1px solid #2a2a3d}" +
                 "button{padding:8px 14px;border-radius:10px;background:#222233;color:#fff;border:1px solid #3a3a52;font-size:13px;font-weight:bold}button:active{background:#0a84ff}" +
                 "#padModal{display:flex;flex-direction:column;width:96%;height:34vh;margin-top:6px;background:#000;border:1px solid #333;border-radius:14px;overflow:hidden}" +
                 ".padTop{display:flex;justify-content:space-between;align-items:center;padding:4px 10px;background:#111;border-bottom:1px solid #222;font-size:12px;color:#aaa}" +
-                "#pad{flex:1;width:100%;background:#000;touch-action:none;display:flex;align-items:center;justify-content:center;color:#444;font-size:13px;user-select:none}</style></head>" +
-                "<body><div id=\"box\"><img id=\"tv\" src=\"/stream\"/>" +
-                "<svg id=\"cursor\" viewBox=\"0 0 24 24\"><path fill=\"#fff\" stroke=\"#000\" stroke-width=\"1.5\" d=\"M4,2 L4,20 L9,15 L13,22 L16,20.5 L12,13.5 L19,13.5 Z\"/></svg></div>" +
+                "#pad{flex:1;width:100%;background:#000;touch-action:none;display:flex;align-items:center;justify-content:center;color:#555;font-size:13px;user-select:none;text-align:center;padding:0 10px}</style></head>" +
+                "<body><div id=\"box\"><img id=\"tv\" src=\"/stream\" onerror=\"setTimeout(()=>this.src='/stream?'+Date.now(),1000)\"/>" +
+                "<svg id=\"cursor\" viewBox=\"0 0 24 24\"><path fill=\"#fff\" stroke=\"#000\" stroke-width=\"1.6\" d=\"M4,2 L4,20 L9,15 L13,22 L16,20.5 L12,13.5 L19,13.5 Z\"/></svg></div>" +
                 "<div class=\"bar\">" +
                 "<button onclick=\"togglePad()\" style=\"background:#005bb5\">🖱️ تحكم</button>" +
                 "<button onclick=\"send('/action?type=BACK')\">رجوع</button>" +
                 "<button onclick=\"send('/action?type=HOME')\">الرئيسية</button>" +
                 "<button onclick=\"send('/action?type=RECENTS')\">التطبيقات</button></div>" +
-                "<div id=\"padModal\"><div class=\"padTop\"><span>لوحة الماوس (حرّك إصبعك وانقر)</span><button onclick=\"togglePad()\" style=\"padding:2px 8px;background:#300\">×</button></div>" +
-                "<div id=\"pad\">حرّك إصبعك هنا لتحريك السهم • انقر للضغط</div></div>" +
+                "<div id=\"padModal\"><div class=\"padTop\"><span>لوحة الماوس والتمرير</span><button onclick=\"togglePad()\" style=\"padding:2px 8px;background:#300\">×</button></div>" +
+                "<div id=\"pad\">إصبع واحد: تحريك السهم ونقر • إصبعان: تمرير يمين/يسار/فوق/تحت</div></div>" +
                 "<script>function send(u){fetch(u,{keepalive:true}).catch(()=>{})}" +
                 "const padModal=document.getElementById('padModal'),pad=document.getElementById('pad'),cur=document.getElementById('cursor'),img=document.getElementById('tv');" +
                 "function togglePad(){padModal.style.display=padModal.style.display==='none'?'flex':'none'}" +
-                "let cx=0.5,cy=0.5,lx=0,ly=0,moved=false,sx=0,sy=0;" +
+                "let cx=0.5,cy=0.5,lx=0,ly=0,moved=false,sx=0,sy=0,twoFingers=false;" +
                 "function updateCur(){const r=img.getBoundingClientRect();" +
                 "const nr=(img.naturalWidth||16)/(img.naturalHeight||9),br=r.width/r.height;let rw=r.width,rh=r.height,ox=0,oy=0;" +
                 "if(br>nr){rw=r.height*nr;ox=(r.width-rw)/2}else{rh=r.width/nr;oy=(r.height-rh)/2}" +
                 "cur.style.left=(ox+cx*rw)+'px';cur.style.top=(oy+cy*rh)+'px'}" +
-                "pad.addEventListener('touchstart',e=>{const t=e.touches[0];lx=sx=t.clientX;ly=sy=t.clientY;moved=false},{passive:false});" +
-                "pad.addEventListener('touchmove',e=>{e.preventDefault();const t=e.touches[0];const dx=t.clientX-lx,dy=t.clientY-ly;" +
-                "if(Math.hypot(t.clientX-sx,t.clientY-sy)>8)moved=true;lx=t.clientX;ly=t.clientY;" +
-                "cx=Math.max(0,Math.min(1,cx+dx/220));cy=Math.max(0,Math.min(1,cy+dy/140));updateCur()},{passive:false});" +
-                "pad.addEventListener('touchend',()=>{if(!moved)send('/tap?x='+cx.toFixed(4)+'&y='+cy.toFixed(4))});" +
+                "pad.addEventListener('touchstart',e=>{if(e.touches.length>=2){twoFingers=true;sx=e.touches[0].clientX;sy=e.touches[0].clientY;return}" +
+                "twoFingers=false;const t=e.touches[0];lx=sx=t.clientX;ly=sy=t.clientY;moved=false},{passive:false});" +
+                "pad.addEventListener('touchmove',e=>{e.preventDefault();if(twoFingers)return;const t=e.touches[0];const dx=t.clientX-lx,dy=t.clientY-ly;" +
+                "if(Math.hypot(t.clientX-sx,t.clientY-sy)>22)moved=true;lx=t.clientX;ly=t.clientY;" +
+                "cx=Math.max(0,Math.min(1,cx+dx/200));cy=Math.max(0,Math.min(1,cy+dy/130));updateCur()},{passive:false});" +
+                "pad.addEventListener('touchend',e=>{if(twoFingers){if(e.touches.length===0){const t=e.changedTouches[0];const dx=(t.clientX-sx)/300,dy=(t.clientY-sy)/200;" +
+                "if(Math.abs(dx)>0.05||Math.abs(dy)>0.05){const x2=Math.max(0.05,Math.min(0.95,cx+dx)),y2=Math.max(0.05,Math.min(0.95,cy+dy));" +
+                "send('/swipe?x1='+cx.toFixed(3)+'&y1='+cy.toFixed(3)+'&x2='+x2.toFixed(3)+'&y2='+y2.toFixed(3))}}return}" +
+                "if(!moved)send('/tap?x='+cx.toFixed(4)+'&y='+cy.toFixed(4))});" +
                 "setTimeout(updateCur,500);</script></body></html>"
+                            
                     
           
 
