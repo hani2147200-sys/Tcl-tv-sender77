@@ -225,6 +225,7 @@ if (requestLine.contains("/tap")) {
                 val y = q.substringAfter("y=", "").substringBefore("&").toFloatOrNull()
                 if (x != null && y != null) {
 
+
                     
                     
                                 val wm = getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
