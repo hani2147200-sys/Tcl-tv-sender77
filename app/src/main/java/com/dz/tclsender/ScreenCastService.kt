@@ -301,20 +301,28 @@ class ScreenCastService : Service() {
                     Thread.sleep(35)
                 }
             } else {
-                val pageHtml = "<!DOCTYPE html><html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
-                    "<style>body{margin:0;background:#000;display:flex;flex-direction:column;justify-content:center;align-items:center;height:100vh;overflow:hidden}" +
-                    "#tv{width:100%;height:85vh;object-fit:contain;touch-action:none}.c{display:flex;gap:10px;margin-top:8px}" +
-                    "button{padding:8px 16px;border-radius:20px;background:#222;color:#fff;border:1px solid #555}</style></head>" +
-                    "<body><img id=\"tv\" src=\"/stream\"/><div class=\"c\">" +
-                    "<button onclick=\"fetch('/action?type=BACK')\">رجوع</button>" +
-                    "<button onclick=\"fetch('/action?type=HOME')\">الرئيسية</button>" +
-                    "<audio src=\"/audio\" controls style=\"height:32px\"></audio></div>" +
-                    "<script>const img=document.getElementById('tv');img.onclick=function(e){" +
-                    "const r=img.getBoundingClientRect();const natRatio=img.naturalWidth/img.naturalHeight||16/9;" +
-                    "const boxRatio=r.width/r.height;let rw=r.width,rh=r.height,ox=0,oy=0;" +
-                    "if(boxRatio>natRatio){rw=r.height*natRatio;ox=(r.width-rw)/2;}else{rh=r.width/natRatio;oy=(r.height-rh)/2;}" +
-                    "const nx=(e.clientX-r.left-ox)/rw;const ny=(e.clientY-r.top-oy)/rh;" +
-                    "if(nx>=0&&nx<=1&&ny>=0&&ny<=1)fetch('/tap?x='+nx.toFixed(4)+'&y='+ny.toFixed(4));};</script></body></html>"
+               val pageHtml = "<!DOCTYPE html><html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\">" +
+                "<style>body{margin:0;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:space-between;height:100vh;overflow:hidden;font-family:sans-serif}" +
+                "#tv{width:100%;height:70vh;object-fit:contain;touch-action:none}" +
+                ".c{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;padding:6px;width:100%;box-sizing:border-box}" +
+                "button{padding:8px 14px;border-radius:16px;background:#222;color:#fff;border:1px solid #444;font-size:14px;cursor:pointer}button:active{background:#555}</style></head>" +
+                "<body><img id=\"tv\" src=\"/stream\"/><div class=\"c\">" +
+                "<button onclick=\"fetch('/action?type=UP')\">▲</button>" +
+                "<button onclick=\"fetch('/action?type=DOWN')\">▼</button>" +
+                "<button onclick=\"fetch('/action?type=LEFT')\">◀</button>" +
+                "<button onclick=\"fetch('/action?type=RIGHT')\">▶</button>" +
+                "<button onclick=\"fetch('/action?type=OK')\">موافق</button>" +
+                "<button onclick=\"fetch('/action?type=BACK')\">رجوع</button>" +
+                "<button onclick=\"fetch('/action?type=HOME')\">الرئيسية</button>" +
+                "<button onclick=\"fetch('/action?type=RECENTS')\">التطبيقات</button></div>" +
+                "<audio src=\"/audio\" controls style=\"height:28px;width:90%\"></audio>" +
+                "<script>const img=document.getElementById('tv');img.onclick=e=>{" +
+                "const r=img.getBoundingClientRect();const natRatio=img.naturalWidth/img.naturalHeight;" +
+                "const boxRatio=r.width/r.height;let rw=r.width,rh=r.height,ox=0,oy=0;" +
+                "if(boxRatio>natRatio){rw=r.height*natRatio;ox=(r.width-rw)/2}else{rh=r.width/natRatio;oy=(r.height-rh)/2}" +
+                "const nx=(e.clientX-r.left-ox)/rw;const ny=(e.clientY-r.top-oy)/rh;" +
+                "if(nx>=0&&nx<=1&&ny>=0&&ny<=1)fetch('/tap?x='+nx.toFixed(4)+'&y='+ny.toFixed(4))}</script></body></html>"
+             
 
                 val htmlBytes = pageHtml.toByteArray(Charsets.UTF_8)
                 val resp = (
