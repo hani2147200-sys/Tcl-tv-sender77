@@ -35,6 +35,7 @@ import java.io.InputStreamReader
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
+import dadb.Dadb
 
 class ScreenCastService : Service() {
 
@@ -58,6 +59,25 @@ class ScreenCastService : Service() {
 
     @Volatile private var latestJpegFrame: ByteArray? = null
     private val isRunning = AtomicBoolean(false)
+    @Volatile private var localAdb: Dadb? = null
+
+    private fun runAdbShell(cmd: String) {
+        Thread {
+            try {
+                if (localAdb == null) {
+                    localAdb = Dadb.create("127.0.0.1", 5555)
+                }
+                localAdb?.shell(cmd)
+            } catch (e: Exception) {
+                localAdb = null
+                try {
+                    localAdb = Dadb.create("127.0.0.1", 5555)
+                    localAdb?.shell(cmd)
+                } catch (_: Exception) {}
+            }
+        }.start()
+
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -177,18 +197,20 @@ class ScreenCastService : Service() {
                 if (line.isNullOrEmpty()) break
             }
 
-            val out = client.getOutputStream()
+                        val out = client.getOutputStream()
 
             if (requestLine.contains("/tap")) {
-                val q = requestLine.substringAfter("?", "").substringBefore(" ")
-                val x = q.substringAfter("x=", "").substringBefore("&").toFloatOrNull()
-                val y = q.substringAfter("y=", "").substringBefore("&").toFloatOrNull()
+                val q = requestLine.substringAfter("?").substringBefore(" ")
+                val x = q.substringAfter("x=").substringBefore("&").toFloatOrNull()
+                val y = q.substringAfter("y=").substringBefore("&").toFloatOrNull()
                 if (x != null && y != null) {
                     val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
                     val realMetrics = DisplayMetrics()
                     @Suppress("DEPRECATION")
                     wm.defaultDisplay.getRealMetrics(realMetrics)
-                    TvRemoteService.instance?.performTap(x * realMetrics.widthPixels, y * realMetrics.heightPixels)
+                    val px = (x * realMetrics.widthPixels).toInt()
+                    val py = (y * realMetrics.heightPixels).toInt()
+                    runAdbShell("input tap $px $py")
                 }
                 out.write("HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 2\r\n\r\nok".toByteArray())
                 out.flush()
@@ -196,14 +218,47 @@ class ScreenCastService : Service() {
             }
 
             if (requestLine.contains("/action")) {
-                val t = requestLine.substringAfter("type=", "").substringBefore(" ").substringBefore("&")
-                if (t.isNotEmpty()) TvRemoteService.executeCommand(t)
+                val t = requestLine.substringAfter("type=").substringBefore(" ").substringBefore("&")
+                val keyCode = when (t) {
+                    "BACK" -> 4
+                    "HOME" -> 3
+                    "RECENTS" -> 187
+                    "UP" -> 19
+                    "DOWN" -> 20
+                    "LEFT" -> 21
+                    "RIGHT" -> 22
+                    "OK" -> 23
+                    else -> 0
+                }
+                if (keyCode != 0) runAdbShell("input keyevent $keyCode")
                 out.write("HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 2\r\n\r\nok".toByteArray())
                 out.flush()
                 return
             }
+
             if (requestLine.contains("/audio")) {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+                    ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    client.close()
+                    return
+                }
+                val proj = mediaProjection ?: run { client.close(); return }
+                val config = AudioPlaybackCaptureConfiguration.Builder(proj)
+                    .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                    .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                    .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                    .build()
+
+                var recorder = buildRecorder(config, AudioFormat.CHANNEL_IN_STEREO)
+                var channelMask = AudioFormat.CHANNEL_IN_STEREO
+                if (recorder == null) {
+                    recorder = buildRecorder(config, AudioFormat.CHANNEL_IN_MONO)
+                    channelMask = AudioFormat.CHANNEL_IN_MONO
+                }
+                if (recorder == null) {
+                    client.clo
+                    se()
                     ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
                 ) {
                     client.close()
@@ -301,7 +356,7 @@ class ScreenCastService : Service() {
                     Thread.sleep(35)
                 }
             } else {
-               val pageHtml = "<!DOCTYPE html><html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\">" +
+    val pageHtml = "<!DOCTYPE html><html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\">" +
                 "<style>body{margin:0;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:space-between;height:100vh;overflow:hidden;font-family:sans-serif}" +
                 "#tv{width:100%;height:66vh;object-fit:contain;touch-action:none;background:#111}" +
                 ".grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:8px;width:100%;box-sizing:border-box}" +
@@ -323,7 +378,7 @@ class ScreenCastService : Service() {
                 "const boxRatio=r.width/r.height;let rw=r.width,rh=r.height,ox=0,oy=0;" +
                 "if(boxRatio>natRatio){rw=r.height*natRatio;ox=(r.width-rw)/2}else{rh=r.width/natRatio;oy=(r.height-rh)/2}" +
                 "const nx=(e.clientX-r.left-ox)/rw;const ny=(e.clientY-r.top-oy)/rh;" +
-                "if(nx>=0&&nx<=1&&ny>=0&&ny<=1)send('/tap?x='+nx.toFixed(4)+'&y='+ny.toFixed(4))}</script></body></html>"
+                "if(nx>=0&&nx<=1&&ny>=0&&ny<=1)send('/tap?x='+nx.toFixed(4)+'&y='+ny.toFixed(4))}</script></body></html>"           
           
 
                 val htmlBytes = pageHtml.toByteArray(Charsets.UTF_8)
